@@ -34,6 +34,8 @@ RUN npm run build
 
 ENV NODE_ENV=production
 ENV SCRAPLING_PYTHON=/usr/local/bin/python
+# 仅在本服务独占 PID 命名空间的容器内允许按名称清理逃逸的 Chrome。
+ENV SCRAPLING_ISOLATED_CONTAINER=1
 ENV PORT=4173
 EXPOSE 4173
 

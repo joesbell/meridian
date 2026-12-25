@@ -4,11 +4,14 @@
 // 本测试用假 python 复现该场景，断言 runScrapling 在超时后强制 reject 而不是挂死。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync, chmodSync } from "node:fs";
+import { writeFileSync, chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 
-const fakePython = path.join(os.tmpdir(), "fake-scrapling-python.py");
+const tempDir = mkdtempSync(path.join(os.tmpdir(), "meridian-scrapling-"));
+test.after(() => rmSync(tempDir, { recursive: true, force: true }));
+const fakePython = path.join(tempDir, "fake-scrapling-python.py");
 writeFileSync(
   fakePython,
   [
@@ -26,7 +29,37 @@ chmodSync(fakePython, 0o755);
 process.env.SCRAPLING_PYTHON = fakePython;
 process.env.SCRAPLING_TIMEOUT_MS = "1500";
 
-const { runScrapling } = await import("../server/scraper.mjs");
+const { runScrapling, cleanupScraplingProcesses } = await import("../server/scraper.mjs");
+
+test("只有显式启用的独占容器可以按名称清理 Chrome", () => {
+  // 用替身记录命令，不执行任何系统清理。
+  const script = `
+    import childProcess from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    childProcess.spawn = (...args) => {
+      console.log(JSON.stringify(args));
+      return { on() {} };
+    };
+    syncBuiltinESMExports();
+    const { cleanupScraplingProcesses } = await import(${JSON.stringify(new URL("../server/scraper.mjs", import.meta.url).href)});
+    cleanupScraplingProcesses();
+  `;
+  for (const mode of ["0", "1"]) {
+    const env = { ...process.env, SCRAPLING_ISOLATED_CONTAINER: mode };
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env });
+    assert.equal(result.status, 0, result.stderr);
+    if (mode === "0") assert.equal(result.stdout, "");
+    else assert.match(result.stdout, /pkill -9 -x chrome/);
+  }
+});
+
+test("看门狗只中止队列中的活动任务，保留超时原因", async () => {
+  const pending = runScrapling("article");
+  await new Promise((resolve) => setImmediate(resolve));
+  cleanupScraplingProcesses();
+  await assert.rejects(pending, /抓取批次超时/);
+});
 
 test("孙进程持有管道时超时强杀也会 settle，队列不卡死", async () => {
   const started = Date.now();

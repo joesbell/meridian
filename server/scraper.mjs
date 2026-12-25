@@ -32,18 +32,20 @@ const scraplingTimeoutMs = Number(process.env.SCRAPLING_TIMEOUT_MS) || 150_000;
 
 // ============ Scrapling 子进程管理 ============
 
-// Chrome 会脱离 python 的进程组独立存活（线上观测到 ppid=1、各自独立 pgid），组杀够不着，
-// 每次任务结束按精确进程名补杀。串行队列保证此刻没有别的任务在用 Chrome，容器内也没有其他 chrome
+// 本机只清理当前抓取任务的进程组。仅专用容器允许按名称清理脱离进程组的 Chrome。
+const isolatedContainer = process.env.SCRAPLING_ISOLATED_CONTAINER === "1" && !process.env.NODE_TEST_CONTEXT;
+let abortActiveTask;
+
 function sweepChrome() {
+  if (!isolatedContainer) return;
   const killer = spawn("sh", ["-c", "pkill -9 -x chrome; pkill -9 -x chrome_crashpad; exit 0"], { stdio: "ignore" });
   killer.on("error", () => undefined);
 }
 
-// 看门狗触发后的全场清理：杀掉所有 scrapling python 和逃逸 Chrome。
-// 只在调度器判定本轮作废后调用，此时任何残留子进程都是该轮的遗留，杀光没有误伤
+// 看门狗触发时结束串行队列中正在运行的子进程。
 export function cleanupScraplingProcesses() {
-  const killer = spawn("sh", ["-c", "pkill -9 -f scrape_live.py; pkill -9 -x chrome; pkill -9 -x chrome_crashpad; exit 0"], { stdio: "ignore" });
-  killer.on("error", () => undefined);
+  if (abortActiveTask) abortActiveTask("抓取批次超时，已终止当前 Scrapling 任务");
+  else sweepChrome();
 }
 
 function executeScrapling(mode, payload = {}) {
@@ -58,6 +60,7 @@ function executeScrapling(mode, payload = {}) {
     });
     // 杀整个进程组（python + Chrome 孙进程），失败退回杀单进程
     const killGroup = () => {
+      if (!child.pid) return;
       try {
         process.kill(-child.pid, "SIGKILL");
       } catch {
@@ -67,10 +70,12 @@ function executeScrapling(mode, payload = {}) {
     let stdout = "";
     let stderr = "";
     let settled = false;
+    let abortError;
     // 所有结束路径都走 settle：成功、失败、超时强杀，只生效第一次
     const settle = (done, value) => {
       if (settled) return;
       settled = true;
+      abortActiveTask = undefined;
       clearTimeout(timeout);
       sweepChrome();
       done(value);
@@ -79,10 +84,14 @@ function executeScrapling(mode, payload = {}) {
     // python 死后 close 可能永不触发。给 close 2 秒机会，之后强制结束任务，
     // 保证串行队列永不卡死（2026-08-17 批次 #21 挂死 32 小时事故）
     const abort = (reason) => {
+      if (settled || abortError) return;
+      abortError = new Error(reason);
       killGroup();
-      setTimeout(() => settle(reject, new Error(reason)), 2_000);
+      clearTimeout(timeout);
+      timeout = setTimeout(() => settle(reject, abortError), 2_000);
     };
-    const timeout = setTimeout(() => abort(`Scrapling 超时（${Math.round(scraplingTimeoutMs / 1000)}s）已强杀：${mode}`), scraplingTimeoutMs);
+    abortActiveTask = abort;
+    let timeout = setTimeout(() => abort(`Scrapling 超时（${Math.round(scraplingTimeoutMs / 1000)}s）已强杀：${mode}`), scraplingTimeoutMs);
     child.stdout.on("data", (chunk) => {
       stdout += chunk;
       if (stdout.length > 12_000_000) abort(`Scrapling 输出超限已强杀：${mode}`);
@@ -92,6 +101,7 @@ function executeScrapling(mode, payload = {}) {
     });
     child.on("error", (error) => settle(reject, error));
     child.on("close", (code) => {
+      if (abortError) return settle(reject, abortError);
       killGroup(); // 扫尾：组内可能留有 Chrome 孤儿（scrapling 正常路径也会漏）。组已空时抛 ESRCH，忽略
       if (code !== 0) {
         settle(reject, new Error(stderr.trim() || `Scrapling 进程退出：${code}`));
@@ -899,7 +909,11 @@ export function publicApiError(error, fallback = "无法读取最新信息") {
   if (isNetworkFailure(error)) {
     return { status: 503, body: { error: "网络连接不可用", detail: "当前设备或服务器无法访问外部数据源，请检查网络后重试。", code: "OFFLINE" } };
   }
-  return { status: 502, body: { error: fallback, detail: error instanceof Error ? error.message : String(error), code: "UPSTREAM_ERROR" } };
+  const detail = error instanceof Error ? error.message : String(error);
+  if (/HTTP (401|403)|Forbidden|Unauthorized|反爬保护/.test(detail)) {
+    return { status: 502, body: { error: "原站已开启反爬保护，暂无法抓取全文", detail, code: "UPSTREAM_BLOCKED" } };
+  }
+  return { status: 502, body: { error: fallback, detail, code: "UPSTREAM_ERROR" } };
 }
 
 // 图片代理用的图片类型白名单和检测

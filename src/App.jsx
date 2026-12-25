@@ -1,7 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gsap } from "gsap";
 import {
-  ArrowCounterClockwise,
   ArrowLeft,
   ArrowUpRight,
   CaretRight,
@@ -10,18 +9,18 @@ import {
   LinkSimple,
   Pulse,
   Star,
+  X,
 } from "@phosphor-icons/react";
 import { InteractiveRobotSpline } from "./InteractiveRobotSpline";
-import { HighResolutionThinkingOrb } from "./HighResolutionThinkingOrb";
-import FuzzyText from "./FuzzyText";
 import { AsciiSideLabel } from "./AsciiSideLabel";
-import ProfileCard, { MorphingCube, NewsGlobe } from "./ProfileCard";
 import Shuffle from "./Shuffle";
 import ShinyText from "./ShinyText";
 import SpecularButton from "./SpecularButton";
 import GooeyNav from "./GooeyNav";
 import GradientText from "./GradientText";
-import LightRays from "./LightRays";
+import { MarketBoard, MarketPreview } from "./Markets";
+import { useFeed } from "./useFeed";
+import { useRoute, useDetail } from "./useRoute";
 import { MobileHome } from "./MobileHome";
 import {
   NEWS_CATEGORIES,
@@ -29,6 +28,7 @@ import {
   articleImage,
   formatDateTime,
   formatNumber,
+  latestEntry,
   onImageError,
   proxiedImage,
   sourceFavicon,
@@ -37,8 +37,26 @@ import "./styles.css";
 /* 移动端浅色体系必须在 styles.css 之后加载：同级选择器覆盖靠源码顺序生效 */
 import "./mobile.css";
 
-// 临时调试：让加载页常驻以预览效果，改回 false 即恢复正常
-const PIN_LOADING_OVERLAY = false;
+// 手机首页和直接打开的行情页无需下载 Three.js。
+const ProfileCard = lazy(() => import("./ProfileCard"));
+const NewsGlobe = lazy(() => import("./ProfileCard").then(module => ({ default: module.NewsGlobe })));
+const MorphingCube = lazy(() => import("./ProfileCard").then(module => ({ default: module.MorphingCube })));
+
+function Overlay({ label, className, onClose, children }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog ref={ref} aria-label={label} className={className} onCancel={onClose}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <button className="overlay-close" aria-label="关闭" onClick={onClose}><X weight="bold" /></button>
+      {children}
+    </dialog>
+  );
+}
 
 // 视口 ≤820px 切换为移动端专用页面（MobileHome），桌面端布局不变
 function useIsMobile() {
@@ -98,95 +116,16 @@ function AnimatedBrandMark() {
   );
 }
 
-function InitialDataOverlay() {
-  return (
-    <div className="initial-data-overlay" role="status" aria-live="polite" aria-label="正在抓取首次数据">
-      <div className="initial-data-overlay__backdrop" aria-hidden="true">
-        <LightRays
-          raysOrigin="top-center"
-          raysColor="#7dffd9"
-          raysSpeed={1.2}
-          lightSpread={0.9}
-          rayLength={2.2}
-          pulsating
-          fadeDistance={1.1}
-          saturation={0.9}
-          followMouse
-          mouseInfluence={0.16}
-          noiseAmount={0.06}
-          distortion={0.08}
-        />
-      </div>
-      <div className="initial-data-overlay__content">
-        <HighResolutionThinkingOrb
-          state="searching"
-          size={320}
-          speed={1}
-          ariaLabel="正在搜索实时数据"
-        />
-        <strong>SEARCHING LIVE SIGNALS</strong>
-        <span>正在抓取全分类新闻与 GitHub 热榜，请稍候…</span>
-      </div>
-    </div>
-  );
-}
-
-function Offline404({ onRetry, retrying }) {
-  return (
-    <main className="offline-page">
-      <div className="offline-page__grid" aria-hidden="true" />
-      <section className="offline-page__content">
-        <span className="eyebrow"><i /> SIGNAL DISCONNECTED</span>
-        <FuzzyText
-          fontSize={190}
-          fontWeight={800}
-          fontFamily="Inter, PingFang SC, sans-serif"
-          color="#7dffd9"
-          baseIntensity={0.18}
-          hoverIntensity={0.62}
-          fuzzRange={24}
-          fps={58}
-        >
-          404
-        </FuzzyText>
-        <h1>实时数据网络已断开</h1>
-        <p>当前设备或服务器无法连接新闻源与 GitHub。恢复网络后即可重新建立实时信号。</p>
-        <SpecularButton
-          size="md"
-          radius={7}
-          lineColor="#7dffd9"
-          baseColor="#39534b"
-          textColor="#dffff5"
-          followMouse
-          proximity={260}
-          onClick={onRetry}
-          disabled={retrying}
-        >
-          {retrying ? <CircleNotch className="spin" weight="bold" /> : <ArrowCounterClockwise weight="bold" />}
-          <span>{retrying ? "正在重连" : "重新连接"}</span>
-        </SpecularButton>
-      </section>
-    </main>
-  );
-}
-
 async function fetchJson(url, options) {
   const response = await fetch(url, options);
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json().catch(() => null);
+  if (!data) throw new Error("服务未返回有效数据");
   if (!response.ok) {
     const error = new Error(data.detail || data.error || `请求失败（${response.status}）`);
     error.code = data.code || "";
     throw error;
   }
   return data;
-}
-
-function isOfflineError(error) {
-  return (
-    navigator.onLine === false
-    || error?.code === "OFFLINE"
-    || /(Failed to fetch|NetworkError|ERR_INTERNET_DISCONNECTED|ENETUNREACH|ENOTFOUND|网络连接不可用)/i.test(error?.message || "")
-  );
 }
 
 function InteractiveBackdrop({ uniformGrid = false }) {
@@ -381,21 +320,6 @@ function InteractiveBackdrop({ uniformGrid = false }) {
 }
 
 
-function useRoute() {
-  const [path, setPath] = useState(() => window.location.pathname);
-  useEffect(() => {
-    const listener = () => setPath(window.location.pathname);
-    window.addEventListener("popstate", listener);
-    return () => window.removeEventListener("popstate", listener);
-  }, []);
-  const navigate = (to) => {
-    window.history.pushState({}, "", to);
-    setPath(to);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-  return { path, navigate };
-}
-
 function RailHeader({ code, title, meta, visual }) {
   return (
     <header className="rail-header">
@@ -421,8 +345,10 @@ function RailHeader({ code, title, meta, visual }) {
         </span>
         <h2 className="rail-title-static">{title}</h2>
       </div>
-      {visual === "news" && <NewsGlobe />}
-      {visual === "github" && <MorphingCube className="rail-header__canvas" flatten color={0x7fffd8} />}
+      <Suspense fallback={null}>
+        {visual === "news" && <NewsGlobe />}
+        {visual === "github" && <MorphingCube className="rail-header__canvas" flatten color={0x7fffd8} />}
+      </Suspense>
       <time>{meta}</time>
     </header>
   );
@@ -439,7 +365,7 @@ function NewsCard({ item, index, onOpen }) {
       <span className="news-card__copy">
         <small>{item.category} · {item.source}</small>
         <strong>{item.title}</strong>
-        <span>{item.summary}</span>
+        {item.summary !== item.title && <span>{item.summary}</span>}
         <em>{formatDateTime(item.publishedAt)} <CaretRight weight="bold" /></em>
       </span>
     </button>
@@ -470,17 +396,17 @@ function LiveError({ title, detail, onRetry }) {
       <Pulse weight="fill" />
       <b>{title}</b>
       <span>{detail}</span>
-      <button onClick={onRetry}>重新抓取</button>
+      <button onClick={onRetry}>重试</button>
     </div>
   );
 }
 
-function RadarStage({ paused = false }) {
+function RadarStage({ paused, onMarkets }) {
   const rootRef = useRef(null);
 
   useLayoutEffect(() => {
     const root = rootRef.current;
-    if (!root) return undefined;
+    if (!root || paused) return undefined;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const context = gsap.context(() => {
       if (!reduced) {
@@ -490,10 +416,11 @@ function RadarStage({ paused = false }) {
       }
     }, root);
     return () => context.revert();
-  }, []);
+  }, [paused]);
 
   return (
     <section className="center-stage" ref={rootRef}>
+      {!paused && <MarketPreview onOpen={onMarkets} />}
       <div className="radar" aria-label="信息雷达动画">
         <div className="radar__ring radar__ring--outer" />
         <div className="radar__ring radar__ring--middle" />
@@ -522,18 +449,11 @@ function Detail({ item, type, onBack, prefetched }) {
   const isNews = type === "news";
   const [content, setContent] = useState(prefetched || null);
   const [state, setState] = useState({ loading: !prefetched, error: "" });
+  const [attempt, setAttempt] = useState(0);
   const [zoomed, setZoomed] = useState(false);
   const cardFrameRef = useRef(null);
   // 与列表卡片保持一致：优先用抓取时确定的封面图，详情接口的图只做兜底
   const detailImage = isNews ? proxiedImage(item.image || content?.image || sourceFavicon(item.url), item.url) : "";
-
-  // 图片放大后按 Esc 关闭
-  useEffect(() => {
-    if (!zoomed) return undefined;
-    const onKey = (event) => event.key === "Escape" && setZoomed(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [zoomed]);
 
   useEffect(() => {
     // 滚动分页接口已内联返回摘要详情 → 直接用缓存，不再请求
@@ -557,7 +477,7 @@ function Detail({ item, type, onBack, prefetched }) {
     return () => {
       cancelled = true;
     };
-  }, [isNews, item.url, prefetched]);
+  }, [isNews, item.url, prefetched, attempt]);
 
   const moveSpotlight = (event) => {
     const frame = cardFrameRef.current;
@@ -623,10 +543,20 @@ function Detail({ item, type, onBack, prefetched }) {
           {isNews && formatDateTime(item.publishedAt) && (
             <p className="detail-meta">发布于 {formatDateTime(item.publishedAt)}</p>
           )}
-          {isNews && <img src={detailImage} alt="" onClick={() => setZoomed(true)} onError={(event) => onImageError(item, event)} />}
+          {isNews && (item.image || content?.image) && (
+            <img src={detailImage} alt="放大文章配图" role="button" tabIndex={0}
+              onClick={() => setZoomed(true)}
+              onKeyDown={event => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setZoomed(true);
+                }
+              }}
+              onError={event => { event.currentTarget.hidden = true; }} />
+          )}
           {!isNews && <p className="detail-card__lead">{item.description}</p>}
           {state.loading && <div className="detail-state"><CircleNotch className="spin" /> 正在从数据库读取…</div>}
-          {state.error && <LiveError title={isNews ? "原文暂不可读" : "README 暂不可读"} detail={state.error} onRetry={() => window.location.reload()} />}
+          {state.error && <LiveError title={isNews ? "原文暂不可读" : "README 暂不可读"} detail={state.error} onRetry={() => setAttempt(n => n + 1)} />}
           {content?.paragraphs?.length > 0 && <div className="article-body">{content.paragraphs.map((paragraph, index) => <p key={`${index}-${paragraph.slice(0, 16)}`}>{paragraph}</p>)}</div>}
           {!isNews && <dl className="repo-stats"><div><dt>总 Star</dt><dd>{formatNumber(item.totalStars)}</dd></div><div><dt>今日增长</dt><dd>{formatNumber(item.growth?.daily)}</dd></div><div><dt>本周增长</dt><dd>{formatNumber(item.growth?.weekly)}</dd></div><div><dt>本月增长</dt><dd>{formatNumber(item.growth?.monthly)}</dd></div></dl>}
           {content?.blocks?.length > 0 && (
@@ -648,40 +578,27 @@ function Detail({ item, type, onBack, prefetched }) {
         </article>
       </div>
       {zoomed && detailImage && (
-        <div className="image-lightbox" onClick={() => setZoomed(false)}>
-          <img src={detailImage} alt="" />
-        </div>
+        <Overlay className="image-lightbox" label="文章配图" onClose={() => setZoomed(false)}>
+          <img src={detailImage} alt={item.title} onClick={() => setZoomed(false)} />
+        </Overlay>
       )}
     </main>
   );
 }
 
 export function App() {
-  const { path, navigate } = useRoute();
+  const { path, navigate, goHome } = useRoute();
+  const markets = path === "/markets" || path === "/markets/";
   const isMobile = useIsMobile();
   const [showProfile, setShowProfile] = useState(false);
 
-  // 名片浮层打开时按 Esc 关闭
-  useEffect(() => {
-    if (!showProfile) return undefined;
-    const onKey = (event) => event.key === "Escape" && setShowProfile(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [showProfile]);
-
   // 数据状态：feed 包含所有分类新闻 + GitHub 三周期仓库
-  const [feed, setFeed] = useState({ available: false, news: {}, github: {}, timeLabel: null, updatedAt: null });
-  const [activeCategory, setActiveCategory] = useState(NEWS_CATEGORIES[0]);
-  const [repoPeriod, setRepoPeriod] = useState(REPO_PERIODS[0].value);
-  const [initialLoading, setInitialLoading] = useState(true);
-  const [offlinePage, setOfflinePage] = useState(false);
-  const [error, setError] = useState("");
+  const { feed, loading, error, retry } = useFeed(!markets);
+  const [activeCategory, setActiveCategory] = useState(() => NEWS_CATEGORIES.includes(history.state?.category) ? history.state.category : NEWS_CATEGORIES[0]);
+  const [repoPeriod, setRepoPeriod] = useState(() => REPO_PERIODS.find(period => period.value === history.state?.period)?.value || REPO_PERIODS[0].value);
+  const openNews = record => navigate(`/news/${encodeURIComponent(record.id)}`, { category: activeCategory });
+  const openRepo = record => navigate(`/repo/${encodeURIComponent(record.id)}`, { period: repoPeriod });
   const shellRef = useRef(null);
-  // 最新的 feed（供轮询回调读取，避免闭包拿到旧值）
-  const feedRef = useRef(feed);
-  feedRef.current = feed;
-  // 定时抓取窗口轮询状态
-  const scheduledRef = useRef({ hour: -1, timer: null, baseline: null });
   // 滚动分页：每个分类独立的追加条目/游标/加载状态（切换分类不丢失）
   const [pagedNews, setPagedNews] = useState({});
   const pagedNewsRef = useRef(pagedNews);
@@ -689,37 +606,19 @@ export function App() {
   // 分页接口内联返回的中文摘要详情缓存：详情页秒开，/api/article 兜底
   const detailCacheRef = useRef({});
 
-  // 从 /api/feed 加载数据，返回响应（轮询用它判断新数据是否入库）
-  const loadFeed = async (isInitial = false) => {
-    try {
-      const data = await fetchJson("/api/feed");
-      setFeed(data);
-      setError("");
-      setOfflinePage(false);
-      if (data.available) {
-        setInitialLoading(false);
-      }
-      return data;
-    } catch (err) {
-      if (isOfflineError(err)) {
-        setOfflinePage(true);
-      }
-      setError(err.message);
-      return null;
-    }
-  };
-
-  // 滚动触底加载当前分类的下一页（5 条 + 中文摘要详情）。
-  // 不足 5 条或返回空 → 标记 exhausted，之后不再请求；失败静默，下次触底重试。
-  const loadMoreNews = async (category) => {
-    const state = pagedNewsRef.current[category] || { items: [], cursor: feedRef.current.newsCursors?.[category] || null, exhausted: false, loading: false };
-    if (state.loading || state.exhausted) return;
-    const loadingState = { ...state, loading: true };
+  // 只在首屏游标就绪后翻页。失败后停止自动加载，直到用户重试。
+  const loadMoreNews = async (category, manual = false) => {
+    const cursor = feed.newsCursors?.[category];
+    if (!cursor) return;
+    const state = pagedNewsRef.current[category] || { items: [], cursor };
+    if (state.loading || state.exhausted || (state.error && !manual)) return;
+    const loadingState = { ...state, loading: true, error: false };
     setPagedNews((prev) => ({ ...prev, [category]: loadingState }));
     pagedNewsRef.current = { ...pagedNewsRef.current, [category]: loadingState };
     try {
       const query = state.cursor ? `&cursor=${encodeURIComponent(state.cursor)}` : "";
-      const data = await fetchJson(`/api/news/page?category=${encodeURIComponent(category)}${query}`);
+      const data = await fetchJson(`/api/news/page?category=${encodeURIComponent(category)}${query}`, { signal: AbortSignal.timeout(12000) });
+      if (!Array.isArray(data.items)) throw new Error("新闻分页异常");
       Object.assign(detailCacheRef.current, data.details || {});
       const existing = new Set(state.items.map((item) => item.id));
       const fresh = (data.items || []).filter((item) => !existing.has(item.id));
@@ -732,8 +631,7 @@ export function App() {
       setPagedNews((prev) => ({ ...prev, [category]: next }));
       pagedNewsRef.current = { ...pagedNewsRef.current, [category]: next };
     } catch {
-      // 静默失败：重置 loading，下次触底自动重试
-      const reset = { ...state, loading: false };
+      const reset = { ...state, loading: false, error: true };
       setPagedNews((prev) => ({ ...prev, [category]: reset }));
       pagedNewsRef.current = { ...pagedNewsRef.current, [category]: reset };
     }
@@ -747,72 +645,19 @@ export function App() {
     }
   };
 
-  // 初始加载：5 秒轮询，拿到数据后立即停止
-  useEffect(() => {
-    let stopped = false;
-    const tick = async () => {
-      const data = await loadFeed(true);
-      if (data?.available && !stopped) {
-        stopped = true;
-        clearInterval(timer);
-      }
-    };
-    tick();
-    const timer = setInterval(tick, 5000);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, []);
-
-  // 定时抓取轮询：02:00 / 10:00 / 18:00 整点后 5 分钟内每 30 秒查一次，
-  // 发现 updatedAt 变化（新数据入库）即停；窗口结束自动清理
-  useEffect(() => {
-    const tick = () => {
-      const now = new Date();
-      const inWindow = [2, 10, 18].includes(now.getHours()) && now.getMinutes() < 5;
-      const state = scheduledRef.current;
-      if (inWindow && state.hour !== now.getHours()) {
-        state.hour = now.getHours();
-        state.baseline = feedRef.current.updatedAt;
-        if (state.timer) clearInterval(state.timer);
-        state.timer = setInterval(async () => {
-          const data = await loadFeed();
-          if (data?.updatedAt && data.updatedAt !== scheduledRef.current.baseline) {
-            clearInterval(scheduledRef.current.timer);
-            scheduledRef.current.timer = null;
-          }
-        }, 30 * 1000);
-      } else if (!inWindow && state.hour !== -1) {
-        state.hour = -1;
-        if (state.timer) {
-          clearInterval(state.timer);
-          state.timer = null;
-        }
-      }
-    };
-    tick();
-    const guard = setInterval(tick, 30 * 1000);
-    return () => {
-      clearInterval(guard);
-      if (scheduledRef.current.timer) clearInterval(scheduledRef.current.timer);
-    };
-  }, []);
-
   useLayoutEffect(() => {
     // 移动端页面（MobileHome）有自己的入场动画，跳过桌面端编排
-    if (isMobile || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
+    if (isMobile || markets || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
     const context = gsap.context(() => {
       const timeline = gsap.timeline({ defaults: { ease: "power3.out" } });
       timeline
         .from(".masthead > *", { y: -16, opacity: 0, duration: 0.55, stagger: 0.06 })
         .from(".rail--news", { x: -40, opacity: 0, duration: 0.7 }, "-=.25")
         .from(".rail--github", { x: 40, opacity: 0, duration: 0.7 }, "<")
-        .from(".center-stage", { scale: 0.96, opacity: 0, duration: 0.85 }, "-=.5")
-        .from(".profile-card-slot", { y: 28, rotate: -2, opacity: 0, duration: 0.7 }, "-=.45");
+        .from(".center-stage", { scale: 0.96, opacity: 0, duration: 0.85 }, "-=.5");
     }, shellRef);
     return () => context.revert();
-  }, [isMobile]);
+  }, [isMobile, markets]);
 
   // 所有新闻的扁平查找表（用于详情页查找）：首屏 10 条 + 滚动分页追加的条目，按 id 去重
   const allNews = useMemo(() => {
@@ -936,43 +781,29 @@ export function App() {
       });
     });
     return () => cleanups.forEach((cleanup) => cleanup());
-  }, [activeNews, githubRepos]);
+  }, [activeNews, githubRepos, isMobile, markets]);
 
-  // 详情页查找
-  const detail = useMemo(() => {
-    const [kind, id] = path.split("/").filter(Boolean);
-    if (kind === "news") return { type: "news", item: allNews.find((item) => item.id === decodeURIComponent(id)) };
-    if (kind === "repo") return { type: "repo", item: allRepos.find((item) => item.id === decodeURIComponent(id)) };
-    return null;
-  }, [path, allNews, allRepos]);
-
-  const retryInitialLoad = () => {
-    setOfflinePage(false);
-    setInitialLoading(true);
-    loadFeed(true);
-  };
-
-  if (offlinePage) {
-    return (
-      <>
-        {!isMobile && <InteractiveBackdrop />}
-        <Offline404 onRetry={retryInitialLoad} retrying={initialLoading} />
-        {(PIN_LOADING_OVERLAY || initialLoading) && <InitialDataOverlay />}
-      </>
-    );
-  }
-
+  const detail = useDetail(path, allNews, allRepos);
   const detailItem = detail?.item;
+  const waiting = loading || (!feed.available && feed.scraping);
+  const emptyState = (title) => waiting
+    ? <div className="paging-hint" role="status">正在同步{title}…</div>
+    : <LiveError title={title + "暂不可用"} detail={error || "暂无收录内容，请稍后再试。"} onRetry={retry} />;
 
   return (
     <>
       {/* 移动端不挂指针交互画布：触屏无指针跟随场景，省一路 rAF */}
-      {!isMobile && <InteractiveBackdrop uniformGrid={Boolean(detailItem)} />}
+      {!isMobile && !markets && <InteractiveBackdrop uniformGrid={Boolean(detail)} />}
       {/* 首页常驻挂载：进入详情页只 hidden 不卸载，返回时机器人/列表/滚动位置全部保留 */}
-      <div hidden={Boolean(detailItem)}>
+      <div hidden={Boolean(detail) || (!isMobile && markets)}>
         {isMobile ? (
           <MobileHome
             feed={feed}
+            waiting={waiting}
+            visible={!detail}
+            markets={markets}
+            onMarkets={() => navigate("/markets")}
+            onExitMarkets={goHome}
             activeCategory={activeCategory}
             onSelectCategory={setActiveCategory}
             repoPeriod={repoPeriod}
@@ -981,10 +812,10 @@ export function App() {
             paging={activePaging}
             repos={githubRepos}
             error={error}
-            onRetry={() => loadFeed()}
-            onLoadMore={() => loadMoreNews(activeCategory)}
-            onOpenNews={(record) => navigate(`/news/${encodeURIComponent(record.id)}`)}
-            onOpenRepo={(record) => navigate(`/repo/${encodeURIComponent(record.id)}`)}
+            onRetry={retry}
+            onLoadMore={(manual) => loadMoreNews(activeCategory, manual)}
+            onOpenNews={openNews}
+            onOpenRepo={openRepo}
             onShowProfile={() => setShowProfile(true)}
           />
         ) : (
@@ -1035,8 +866,8 @@ export function App() {
             <RailHeader
               code="DAILY INTEL"
               title="今日简报"
-              meta={`数据更新时间：${formatDateTime(feed.updatedAt) || "--"}`}
-              visual="news"
+              meta={`数据更新时间：${latestEntry(activeNews) || "—"}`}
+              visual={detail || markets ? null : "news"}
             />
             <div className="category-tabs">
               <GooeyNav
@@ -1046,9 +877,9 @@ export function App() {
                 label="新闻分类"
               />
             </div>
-            <div className="rail__scroll news-stack" onScroll={handleNewsScroll}>
+            <div key={activeCategory} className="rail__scroll news-stack" onScroll={handleNewsScroll}>
               {activeNews.map((item, index) => (
-                <NewsCard key={item.id} item={item} index={index} onOpen={(record) => navigate(`/news/${encodeURIComponent(record.id)}`)} />
+                <NewsCard key={item.id} item={item} index={index} onOpen={openNews} />
               ))}
               {activePaging?.loading && (
                 <div className="paging-hint"><CircleNotch className="spin" weight="bold" /> 正在加载更多…</div>
@@ -1056,21 +887,19 @@ export function App() {
               {activePaging?.exhausted && activeNews.length > 0 && (
                 <div className="paging-hint">已加载该分类全部内容</div>
               )}
-              {activeNews.length === 0 && feed.available && (
-                <LiveError title="该分类暂无数据" detail="当前抓取批次中此分类未取得有效内容，下个抓取窗口后自动恢复。" onRetry={() => loadFeed()} />
-              )}
-              {error && <LiveError title="新闻信号中断" detail={error} onRetry={() => loadFeed()} />}
+              {activePaging?.error && <LiveError title="加载更多失败" detail="已保留当前列表。" onRetry={() => loadMoreNews(activeCategory, true)} />}
+              {activeNews.length === 0 ? emptyState("新闻") : error && <LiveError title="新闻同步失败" detail={error} onRetry={retry} />}
             </div>
           </aside>
 
-          <RadarStage paused={Boolean(detailItem)} />
+          <RadarStage paused={Boolean(detail) || markets} onMarkets={() => navigate("/markets")} />
 
           <aside className="rail rail--github">
             <RailHeader
               code="OPEN SOURCE"
               title="GitHub 热榜"
-              meta={`${formatDateTime(feed.updatedAt) || "--"} · TOP ${githubRepos.length || "—"}`}
-              visual="github"
+              meta={`${latestEntry(githubRepos) || "—"} · TOP ${githubRepos.length || "—"}`}
+              visual={detail || markets ? null : "github"}
             />
             <div className="category-tabs">
               <GooeyNav
@@ -1080,13 +909,11 @@ export function App() {
                 label="GitHub 热榜周期"
               />
             </div>
-            <div className="rail__scroll repo-stack">
+            <div key={repoPeriod} className="rail__scroll repo-stack">
               {githubRepos.map((item) => (
-                <RepoCard key={item.id} item={item} onOpen={(record) => navigate(`/repo/${encodeURIComponent(record.id)}`)} />
+                <RepoCard key={item.id} item={item} onOpen={openRepo} />
               ))}
-              {githubRepos.length === 0 && feed.available && (
-                <LiveError title="GitHub 榜单暂无数据" detail="当前抓取批次中 GitHub Trending 未取得有效内容，下个抓取窗口后自动恢复。" onRetry={() => loadFeed()} />
-              )}
+              {githubRepos.length === 0 ? emptyState("GitHub 热榜") : error && <LiveError title="榜单同步失败" detail={error} onRetry={retry} />}
             </div>
           </aside>
         </section>
@@ -1106,27 +933,36 @@ export function App() {
       </main>
         )}
       </div>
+      {!isMobile && markets && <main><MarketBoard onBack={goHome} /></main>}
+      {detail && !detailItem && (
+        <main className="detail-missing" role="status">
+          <p>{detail.error || "正在读取内容…"}</p>
+          {detail.error && detail.retry && <button onClick={detail.retry}>重试</button>}
+          <button onClick={goHome}>返回首页</button>
+        </main>
+      )}
       {detailItem && (
         <Detail
           item={detail.item}
           type={detail.type}
           prefetched={detailCacheRef.current[detail.item.url]}
-          onBack={() => navigate("/")}
+          onBack={goHome}
         />
       )}
       {showProfile && (
-        <div className="profile-overlay" onClick={() => setShowProfile(false)}>
-          <div className="profile-overlay__card" onClick={(event) => event.stopPropagation()}>
-            <ProfileCard
-              avatarUrl="/assets/profile/jason-jiang-night-portrait.jpg"
-              name="JASON.姜森"
-              title="AI.AGENT Engineer"
-              email="joesebll@163.com"
-            />
+        <Overlay className="profile-overlay" label="个人名片" onClose={() => setShowProfile(false)}>
+          <div className="profile-overlay__card">
+            <Suspense fallback={null}>
+              <ProfileCard
+                avatarUrl="/assets/profile/jason-jiang-night-portrait.jpg"
+                name="JASON.姜森"
+                title="AI.AGENT Engineer"
+                email="joesebll@163.com"
+              />
+            </Suspense>
           </div>
-        </div>
+        </Overlay>
       )}
-      {(PIN_LOADING_OVERLAY || initialLoading) && <InitialDataOverlay />}
     </>
   );
 }

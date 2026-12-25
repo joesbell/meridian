@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ChartLineUp,
   GithubLogo,
   Newspaper,
   Pulse,
@@ -12,16 +13,11 @@ import {
   articleImage,
   formatDateTime,
   formatNumber,
+  latestEntry,
   onImageError,
 } from "./feed-utils";
 
-// 注意：mobile.css 由 App.jsx 在 styles.css 之后引入（覆盖级联需要），此处不要再 import
-
-// 版本条：数据入库时间（客户端时区格式化，不受服务器时区影响）
-function editionLabel(updatedAt) {
-  const formatted = formatDateTime(updatedAt);
-  return formatted ? `数据更新时间：${formatted}` : "等待首次同步";
-}
+import { MarketBoard } from "./Markets";
 
 // 分类/周期切换：下划线文字 tab，吸顶常驻；筛选语义用 aria-pressed，不冒充 tab
 function FilterTabs({ items, activeValue, onSelect, label }) {
@@ -47,14 +43,14 @@ function LeadStory({ item, onOpen }) {
   const [imgOk, setImgOk] = useState(true);
   return (
     <button className="m-lead" onClick={() => onOpen(item)}>
-      {imgOk && (
+      {imgOk && item.image && (
         <span className="m-lead__media">
           <img src={articleImage(item)} alt="" onError={() => setImgOk(false)} />
         </span>
       )}
       <span className="m-lead__body">
         <strong>{item.title}</strong>
-        {item.summary && <span className="m-lead__summary">{item.summary}</span>}
+        {item.summary && item.summary !== item.title && <span className="m-lead__summary">{item.summary}</span>}
         <small>{item.source} · {formatDateTime(item.publishedAt)}</small>
       </span>
     </button>
@@ -114,18 +110,23 @@ function StateBlock({ error, empty, onRetry }) {
       <div className="m-state">
         <Pulse weight="fill" />
         <span>{error}</span>
-        <button onClick={onRetry}>重新抓取</button>
+        <button onClick={onRetry}>重试</button>
       </div>
     );
   }
   if (empty) {
-    return <div className="m-state">该分类暂无数据，下个抓取窗口后自动恢复。</div>;
+    return <div className="m-state">暂无数据，请稍后再试。<button onClick={onRetry}>重试</button></div>;
   }
   return null;
 }
 
 export function MobileHome({
   feed,
+  waiting,
+  visible,
+  markets,
+  onMarkets,
+  onExitMarkets,
   activeCategory,
   onSelectCategory,
   repoPeriod,
@@ -140,12 +141,20 @@ export function MobileHome({
   onOpenRepo,
   onShowProfile,
 }) {
-  const [tab, setTab] = useState("news");
+  const [homeTab, setHomeTab] = useState(() => location.pathname.startsWith("/repo/") ? "github" : "news");
+  const tab = markets ? "markets" : homeTab;
+  const selectTab = (next) => {
+    setHomeTab(next);
+    if (markets) onExitMarkets();
+    window.scrollTo(0, 0);
+  };
+  const updatedAt = latestEntry(tab === "news" ? news : repos);
   const sentinelRef = useRef(null);
 
   // 哨兵进入视口即加载下一页（window 级滚动，替代桌面端容器 onScroll）
   useEffect(() => {
-    if (tab !== "news") return undefined;
+    if (tab !== "news" || !visible || !feed.newsCursors?.[activeCategory]
+      || paging?.loading || paging?.exhausted || paging?.error) return undefined;
     const el = sentinelRef.current;
     if (!el) return undefined;
     const observer = new IntersectionObserver(
@@ -154,7 +163,7 @@ export function MobileHome({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [tab, onLoadMore]);
+  }, [tab, onLoadMore, visible, feed, activeCategory, paging]);
 
   // 头条制：第 1 条进全幅头条位，其余走紧凑列表（替代原来的 5 卡横滑轮播）
   const lead = tab === "news" && news.length > 0 ? news[0] : null;
@@ -179,17 +188,19 @@ export function MobileHome({
         </a>
       </header>
 
-      <p className="m-edition">
-        <i className="m-status-dot" aria-hidden="true" />
-        {editionLabel(feed.updatedAt)}
-      </p>
+      {markets ? <MarketBoard /> : (
+        <p className="m-edition">
+          <i className="m-status-dot" aria-hidden="true" />
+          {updatedAt ? "数据更新时间：" + updatedAt : waiting ? "正在同步…" : "暂无更新时间"}
+        </p>
+      )}
 
       {tab === "news" && (
         <section className="m-feed" aria-label="今日简报">
           <FilterTabs
             items={NEWS_CATEGORIES.map((cat) => ({ label: cat, value: cat }))}
             activeValue={activeCategory}
-            onSelect={onSelectCategory}
+            onSelect={value => { onSelectCategory(value); window.scrollTo(0, 0); }}
             label="新闻分类"
           />
 
@@ -199,7 +210,10 @@ export function MobileHome({
             {rest.map((item) => (
               <NewsRow key={item.id} item={item} onOpen={onOpenNews} />
             ))}
-            <StateBlock error={error} empty={news.length === 0 && feed.available} onRetry={onRetry} />
+            {waiting && !news.length ? <SkeletonRows /> : (
+              <StateBlock error={error} empty={!news.length} onRetry={onRetry} />
+            )}
+            {paging?.error && <StateBlock error="加载更多失败" onRetry={() => onLoadMore(true)} />}
             <div ref={sentinelRef} className="m-sentinel" aria-hidden="true" />
             {paging?.loading && <SkeletonRows />}
             {paging?.exhausted && news.length > 0 && (
@@ -214,7 +228,7 @@ export function MobileHome({
           <FilterTabs
             items={REPO_PERIODS}
             activeValue={repoPeriod}
-            onSelect={onSelectPeriod}
+            onSelect={value => { onSelectPeriod(value); window.scrollTo(0, 0); }}
             label="GitHub 热榜周期"
           />
 
@@ -222,8 +236,8 @@ export function MobileHome({
             {repos.map((item) => (
               <RepoRow key={item.id} item={item} onOpen={onOpenRepo} />
             ))}
-            {repos.length === 0 && feed.available && (
-              <div className="m-state">GitHub 榜单暂无数据，下个抓取窗口后自动恢复。</div>
+            {waiting && !repos.length ? <SkeletonRows /> : (
+              <StateBlock error={error} empty={!repos.length} onRetry={onRetry} />
             )}
           </div>
         </section>
@@ -232,7 +246,7 @@ export function MobileHome({
       <nav className="m-tabbar" aria-label="主导航">
         <button
           className={tab === "news" ? "is-active" : ""}
-          onClick={() => setTab("news")}
+          onClick={() => selectTab("news")}
           aria-current={tab === "news" ? "page" : undefined}
         >
           <Newspaper weight={tab === "news" ? "fill" : "regular"} />
@@ -240,11 +254,19 @@ export function MobileHome({
         </button>
         <button
           className={tab === "github" ? "is-active" : ""}
-          onClick={() => setTab("github")}
+          onClick={() => selectTab("github")}
           aria-current={tab === "github" ? "page" : undefined}
         >
           <GithubLogo weight={tab === "github" ? "fill" : "regular"} />
           <span>热榜</span>
+        </button>
+        <button
+          className={markets ? "is-active" : ""}
+          onClick={() => markets ? window.scrollTo(0, 0) : onMarkets()}
+          aria-current={markets ? "page" : undefined}
+        >
+          <ChartLineUp weight={markets ? "bold" : "regular"} />
+          <span>行情</span>
         </button>
         <button onClick={onShowProfile}>
           <UserCircle />

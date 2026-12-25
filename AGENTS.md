@@ -16,6 +16,8 @@ Use the public interaction language of `https://www.chungsunglau.co.uk/` only fo
 
 The selected cursor is `Quantum Shard` (2026-08-13): a compact, moderately slender, static three-plane AI computation crystal with a ceramic-white face and black face. Its core uses the Meridian logo's sampled primary purple (`#8470FF`) by default and the site's built-in mint (`#7DFFD9`) only inside the left and right scrolling lists. Implement it through the browser's native CSS cursor URL with a system fallback. Do not reintroduce cursor-follow DOM, Canvas cursor drawing, trails, glow, blur, radar rings, or per-frame cursor animation.
 
+Preserve the existing page when extending it with global market coverage. Prioritize mainland Chinese A-share indices, US stock indices, and US equity index futures for premarket reference. Keep futures distinct from cash indices and show source, quote times and possible delays. Never fabricate missing prices or chart data. Track intraday prices automatically and offer 30 trading days, 1 year, 5 years and 10 years. Below each chart, show ten leading constituent companies and their daily price moves. Include Sina Finance and make source differences and delays visible.
+
 Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts/prepare-sites-build.mjs`, and `tests/sites-worker.test.mjs` intact so the same local prototype can be handed to Sites. Before a Sites handoff, run `npm run build` and `npm run test:sites`; the build must leave `dist/client/index.html`, `dist/server/index.js`, and `dist/.openai/hosting.json`.
 
 <!-- code-review-graph MCP tools -->

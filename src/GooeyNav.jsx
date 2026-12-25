@@ -113,7 +113,7 @@ const GooeyNav = ({
     }
 
     if (filterRef.current) {
-      makeParticles(filterRef.current);
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) makeParticles(filterRef.current);
     }
   };
 
@@ -152,15 +152,15 @@ const GooeyNav = ({
         <ul ref={navRef}>
           {items.map((item, index) => (
             <li key={index} className={activeIndex === index ? "active" : ""}>
-              <a href={item.href || "#"} onClick={(e) => handleClick(e, index)} onKeyDown={(e) => handleKeyDown(e, index)}>
+              <a aria-current={activeIndex === index ? "true" : undefined} href={item.href || "#"} onClick={(e) => handleClick(e, index)} onKeyDown={(e) => handleKeyDown(e, index)}>
                 {item.label}
               </a>
             </li>
           ))}
         </ul>
       </nav>
-      <span className="effect filter" ref={filterRef} />
-      <span className="effect text" ref={textRef} />
+      <span className="effect filter" aria-hidden="true" ref={filterRef} />
+      <span className="effect text" aria-hidden="true" ref={textRef} />
     </div>
   );
 };

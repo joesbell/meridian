@@ -11,7 +11,7 @@ from urllib.parse import quote, urljoin
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from scrapling.fetchers import DynamicFetcher, DynamicSession, Fetcher
+from scrapling.fetchers import StealthyFetcher, StealthySession, Fetcher
 
 logging.getLogger("scrapling").setLevel(logging.ERROR)
 
@@ -225,7 +225,7 @@ def parse_github_article(article, period, rank):
 
 def scrape_github():
     snapshots = {}
-    with DynamicSession(**CHROME_OPTIONS, max_pages=1) as session:
+    with StealthySession(**CHROME_OPTIONS, max_pages=1) as session:
         for period in ("daily", "weekly", "monthly"):
             try:
                 page = session.fetch(
@@ -330,11 +330,16 @@ def first_content(page, selectors):
 
 
 def scrape_article(url):
-    page = DynamicFetcher.fetch(
+    page = StealthyFetcher.fetch(
         url,
         wait=800,
         **CHROME_OPTIONS,
     )
+    if page.status in (401, 403):
+        raise RuntimeError(f"原站拒绝访问（HTTP {page.status}），可能已开启反爬保护")
+    if page.status and page.status >= 400:
+        raise RuntimeError(f"原站文章请求失败（HTTP {page.status}）")
+
     headings = page.css("h1")
     title = compact(
         page.css('meta[property="og:title"]::attr(content)').get()
@@ -386,7 +391,7 @@ def scrape_article(url):
 
 
 def scrape_readme(url):
-    page = DynamicFetcher.fetch(
+    page = StealthyFetcher.fetch(
         url,
         wait=1000,
         wait_selector="article.markdown-body",
@@ -434,7 +439,7 @@ def scrape_readme(url):
 
 
 def scrape_image(url, referer=""):
-    response = DynamicFetcher.fetch(
+    response = StealthyFetcher.fetch(
         url,
         google_search=not bool(referer),
         extra_headers={"referer": referer} if referer else None,
@@ -495,7 +500,7 @@ def batch_translate(texts):
 def batch_readme(urls):
     """批量抓取多个仓库的 README，复用同一个 Chrome 会话。"""
     results = []
-    with DynamicSession(**CHROME_OPTIONS, max_pages=1) as session:
+    with StealthySession(**CHROME_OPTIONS, max_pages=1) as session:
         for url in urls:
             normalized = url.rstrip("/")
             try:

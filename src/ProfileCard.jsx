@@ -6,6 +6,14 @@ const clamp = (value, min = 0, max = 100) => Math.min(Math.max(value, min), max)
 const mapRange = (value, fromMin, fromMax, toMin, toMax) =>
   toMin + ((toMax - toMin) * (value - fromMin)) / (fromMax - fromMin);
 
+function createRenderer(canvas) {
+  try {
+    return new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  } catch {
+    return null;
+  }
+}
+
 export function MorphingCube({ className = "profile-card__cube", flatten = false, color = 0x263129 }) {
   const canvasRef = useRef(null);
 
@@ -13,7 +21,8 @@ export function MorphingCube({ className = "profile-card__cube", flatten = false
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
 
-    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    const renderer = createRenderer(canvas);
+    if (!renderer) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setClearColor(0x000000, 0);
 
@@ -209,7 +218,8 @@ export function NewsGlobe({ className = "rail-header__canvas" }) {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
 
-    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    const renderer = createRenderer(canvas);
+    if (!renderer) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setClearColor(0x000000, 0);
     const scene = new THREE.Scene();

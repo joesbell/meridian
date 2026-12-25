@@ -25,36 +25,6 @@
     background: #f3f4f7;
   }
 
-  /* 首次加载遮罩：浅底上 LightRays 几乎不可见，只保留 Orb */
-  .initial-data-overlay {
-    background: #f3f4f7;
-  }
-
-  .initial-data-overlay__backdrop {
-    display: none;
-  }
-
-  .initial-data-overlay::before {
-    background: radial-gradient(circle, rgba(82, 39, 255, 0.08), transparent 62%);
-  }
-
-  .initial-data-overlay__content strong {
-    color: var(--accent);
-  }
-
-  .initial-data-overlay__content span {
-    color: rgba(23, 26, 33, 0.55);
-  }
-
-  /* 离线页 */
-  .offline-page {
-    background: #f3f4f7;
-  }
-
-  .offline-page__content p {
-    color: var(--muted);
-  }
-
   /* ---------- 详情页：全宽 editorial 阅读页，窗口原生滚动 ---------- */
 
   /* 桌面是 76vw 居中带框卡片 + 卡片内部滚动；移动端改为全宽直排，消除两侧大留白 */
@@ -739,7 +709,7 @@
   bottom: 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
   background: rgba(243, 244, 247, 0.94);
   backdrop-filter: blur(16px);

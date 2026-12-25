@@ -4,6 +4,7 @@ import {
   getNewsPageByCategory,
   getArticleDetails,
   getLatestRepos,
+  getFeedItem,
   getArticleDetail,
   getReadmeDetail,
   getCollectedUrls,
@@ -28,6 +29,7 @@ import {
 import { summarizeArticle, summarizeReadme } from "./summarize.mjs";
 import { getScrapingStatus } from "./scheduler.mjs";
 import { CATEGORIES } from "./sources.mjs";
+import { getMarketConstituents, getMarketHistory, getMarketQuotes } from "./markets.mjs";
 
 // 从请求 URL 中读取查询参数
 function queryValue(url, key) {
@@ -267,6 +269,38 @@ export function createFeedMiddleware() {
   return async (req, res, next) => {
     if (!req.url?.startsWith("/api/")) return next();
     try {
+      const { pathname, searchParams } = new URL(req.url, "http://meridian.local");
+      if (["/api/markets", "/api/markets/history", "/api/markets/constituents"].includes(pathname)) {
+        res.setHeader("content-type", "application/json; charset=utf-8");
+        res.setHeader("cache-control", "no-store");
+        if (req.method !== "GET") {
+          res.statusCode = 405;
+          res.setHeader("allow", "GET");
+          return res.end(JSON.stringify({ error: "仅支持 GET 请求" }));
+        }
+        try {
+          const id = searchParams.get("id");
+          let data;
+          if (pathname === "/api/markets/history") data = await getMarketHistory(id, searchParams.get("range"));
+          else if (pathname === "/api/markets/constituents") data = await getMarketConstituents(id);
+          else data = await getMarketQuotes();
+          return res.end(JSON.stringify(data));
+        } catch (error) {
+          const badInput = error.code === "BAD_MARKET";
+          res.statusCode = badInput ? 400 : 502;
+          return res.end(JSON.stringify({ error: badInput ? "不支持的品种或周期" : "行情源暂不可用" }));
+        }
+      }
+
+      // 直接打开或刷新详情链接时，条目可能不在首屏列表。
+      if (pathname === "/api/item") {
+        const item = getFeedItem(searchParams.get("type"), searchParams.get("id"));
+        res.statusCode = item ? 200 : 404;
+        res.setHeader("content-type", "application/json; charset=utf-8");
+        res.setHeader("cache-control", "no-store");
+        return res.end(JSON.stringify(item || { error: "暂未收录此条目，或内容已过期" }));
+      }
+
       // ---- 图片代理 ----
       if (req.url.startsWith("/api/image")) {
         const imageUrl = queryValue(req.url, "url");

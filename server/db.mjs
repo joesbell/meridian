@@ -8,9 +8,11 @@ import { mkdirSync } from "node:fs";
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const projectDir = path.resolve(serverDir, "..");
 const dataDir = path.join(projectDir, "data");
-mkdirSync(dataDir, { recursive: true });
+// node --test 为每个测试进程提供独立的内存库，避免导入模块时迁移或改写本地数据库。
+const inMemory = Boolean(process.env.NODE_TEST_CONTEXT) || process.env.NODE_ENV === "test";
+if (!inMemory) mkdirSync(dataDir, { recursive: true });
 
-const db = new Database(path.join(dataDir, "meridian.db"));
+const db = new Database(inMemory ? ":memory:" : path.join(dataDir, "meridian.db"));
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
 
@@ -80,6 +82,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_news_batch ON news_items(batch_id);
   CREATE INDEX IF NOT EXISTS idx_news_category ON news_items(category);
   CREATE INDEX IF NOT EXISTS idx_repo_batch ON repo_items(batch_id);
+  CREATE INDEX IF NOT EXISTS idx_repo_period_batch_rank ON repo_items(period, batch_id DESC, rank);
   CREATE INDEX IF NOT EXISTS idx_batch_date_hour ON batches(date, batch_hour);
 `);
 
@@ -321,12 +324,32 @@ export function getArticleDetails(urls) {
   return result;
 }
 
-// 按周期取最新 limit 个仓库（按存入时间倒序；同批次内按排名）
+// 每个周期独立取最近一次有数据的批次，避免短榜混入上一批的名次。
 export function getLatestRepos(limit = 15, period = "daily") {
   return db
-    .prepare("SELECT * FROM repo_items WHERE period = ? ORDER BY created_at DESC, rank ASC LIMIT ?")
-    .all(period, limit)
+    .prepare(`
+      SELECT * FROM repo_items
+      WHERE period = @period AND batch_id = (
+        SELECT MAX(batch_id) FROM repo_items WHERE period = @period
+      )
+      ORDER BY rank ASC LIMIT @limit
+    `)
+    .all({ period, limit })
     .map(rowToRepoItem);
+}
+
+// 详情深链接可能指向首屏以外的文章或已离榜的仓库。
+export function getFeedItem(type, id) {
+  if (typeof id !== "string" || !id) return null;
+  if (type === "news") {
+    const row = db.prepare("SELECT * FROM news_items WHERE id = ?").get(id);
+    return row ? rowToNewsItem(row) : null;
+  }
+  if (type === "repo") {
+    const row = db.prepare("SELECT * FROM repo_items WHERE id = ?").get(id);
+    return row ? rowToRepoItem(row) : null;
+  }
+  return null;
 }
 
 // 获取文章详情

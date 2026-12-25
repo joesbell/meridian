@@ -19,9 +19,13 @@ export function formatTime(value) {
   return `${Math.floor(minutes / 1440)} 天前`;
 }
 
-// 绝对发布时间：2026-08-13 10:04（列表与详情页统一使用）。
-// 全站统一锁定北京时间：中文简报站，所有访客看到同一口径，不随设备时区变化
+export function latestEntry(items) {
+  return formatDateTime(items.reduce((latest, item) => item.createdAt > latest ? item.createdAt : latest, ""));
+}
+
+// 数据时间统一为北京时间，缺失时不显示默认日期。
 export function formatDateTime(value) {
+  if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   const parts = Object.fromEntries(
@@ -41,7 +45,7 @@ export function formatDateTime(value) {
 }
 
 export function formatNumber(value) {
-  if (value === undefined || value === null || value === "—") return "—";
+  if (value === undefined || value === null || value === "—" || value === "") return "—";
   const numeric = Number(String(value).replace(/,/g, ""));
   return Number.isFinite(numeric) ? new Intl.NumberFormat("zh-CN").format(numeric) : String(value);
 }
@@ -64,7 +68,10 @@ export function articleImage(item) {
 
 export function onImageError(item, event) {
   const image = event.currentTarget;
-  if (image.dataset.fallback === "1") return;
+  if (image.dataset.fallback === "1" || !item.image) {
+    image.hidden = true;
+    return;
+  }
   image.dataset.fallback = "1";
   image.classList.add("is-source-mark");
   image.src = proxiedImage(sourceFavicon(item.url), "https://www.google.com/");

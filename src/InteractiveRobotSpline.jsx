@@ -15,6 +15,7 @@ function RobotLoading() {
 }
 
 export function InteractiveRobotSpline({ paused = false }) {
+  const [started, setStarted] = useState(!paused);
   const [ready, setReady] = useState(false);
   const appRef = useRef(null);
 
@@ -26,11 +27,14 @@ export function InteractiveRobotSpline({ paused = false }) {
 
   // 详情页打开时首页被 hidden 保留挂载，暂停 Spline 渲染循环避免后台空转
   useEffect(() => {
+    if (!paused) setStarted(true);
     const app = appRef.current;
     if (!app) return;
     if (paused) app.stop();
     else app.play();
-  }, [paused]);
+  }, [paused, ready]);
+
+  if (!started) return null;
 
   return (
     <div

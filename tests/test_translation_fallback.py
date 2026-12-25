@@ -30,6 +30,28 @@ class FakeResponse:
         return self.body
 
 
+class FetcherCompatibilityTests(unittest.TestCase):
+    def test_github_selector_and_session_options(self):
+        from scrapling import Selector
+        SCRAPER.StealthySession(**SCRAPER.CHROME_OPTIONS, max_pages=1)
+        item = Selector('<article><h2><a href="/sample/project">Project</a></h2>'
+                        '<p>Test project</p><a href="/sample/project/stargazers">1,234</a>'
+                        '<span>30 stars today</span></article>')
+        data = SCRAPER.parse_github_article(item.css("article")[0], "daily", 1)
+        self.assertEqual(data["name"], "sample/project")
+        self.assertEqual(data["totalStars"], "1234")
+        self.assertEqual(data["periodGrowth"], "30")
+
+    def test_missing_article_is_not_labeled_as_access_denied(self):
+        for status in (401, 403, 404, 500):
+            with self.subTest(status=status), patch.object(SCRAPER.StealthyFetcher, "fetch") as fetch:
+                fetch.return_value.status = status
+                with self.assertRaises(RuntimeError) as raised:
+                    SCRAPER.scrape_article("https://example.test/article")
+                self.assertIn(str(status), str(raised.exception))
+                self.assertEqual("反爬保护" in str(raised.exception), status in (401, 403))
+
+
 class TranslationFallbackTests(unittest.TestCase):
     def setUp(self):
         SCRAPER.ACTIVE_TRANSLATION_PROVIDER = ""
